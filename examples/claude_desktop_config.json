@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "store-api": {
+      "command": "node",
+      "args": ["/absolute/path/to/readonly-api-mcp/dist/index.js"],
+      "env": {
+        "API_BASE_URL": "http://127.0.0.1:4010/api/v1",
+        "API_TOKEN": "demo-token"
+      }
+    }
+  }
+}
