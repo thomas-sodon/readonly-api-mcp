@@ -67,7 +67,7 @@ export async function startMockApi(options: MockApiOptions = {}): Promise<MockAp
 
     if (parts[0] === 'orders' && parts.length === 1) {
       const found = orders
-        .filter((o) => !q.get('customer_email') || o.customer_email === q.get('customer_email'))
+        .filter((o) => !q.get('customer_email') || o.customer_email.toLowerCase() === q.get('customer_email')?.toLowerCase())
         .filter((o) => !q.get('status') || o.status === q.get('status'))
         .filter((o) => !q.get('placed_after') || o.placed_at.slice(0, 10) >= (q.get('placed_after') ?? ''))
         .sort(newestFirst('placed_at'));
@@ -79,7 +79,7 @@ export async function startMockApi(options: MockApiOptions = {}): Promise<MockAp
     }
     if (parts[0] === 'customers' && parts.length === 1) {
       const email = q.get('email')?.toLowerCase();
-      return send(res, 200, { data: customers.filter((c) => !email || c.email === email) });
+      return send(res, 200, { data: customers.filter((c) => !email || c.email.toLowerCase() === email) });
     }
     if (parts[0] === 'customers' && parts.length === 2) {
       const customer = customers.find((c) => c.id === parts[1]);

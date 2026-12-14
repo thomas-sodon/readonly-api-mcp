@@ -34,6 +34,17 @@ describe('loadConfig', () => {
     expect(loadConfig({ API_BASE_URL: 'http://api.example.com', API_ALLOW_HTTP: 'true' }).baseUrl.protocol).toBe('http:');
   });
 
+  it.each(['false', '0', '', 'TRUE', 'yes', '1'])('only the exact value true allows plain http (not %j)', (value) => {
+    expect(() => loadConfig({ API_BASE_URL: 'http://api.example.com', API_ALLOW_HTTP: value })).toThrow(/unencrypted/);
+  });
+
+  it.each(['http://localhost.example.com', 'http://127.0.0.1.example.com', 'http://10.0.0.5'])(
+    'treats %s as remote',
+    (url) => {
+      expect(() => loadConfig({ API_BASE_URL: url })).toThrow(/unencrypted/);
+    },
+  );
+
   it.each(['http://localhost:4010/api/v1', 'http://127.0.0.1:4010', 'http://[::1]:4010'])('allows http for local %s', (url) => {
     expect(loadConfig({ API_BASE_URL: url }).baseUrl.protocol).toBe('http:');
   });
@@ -45,10 +56,29 @@ describe('loadConfig', () => {
     expect(config.authScheme).toBe('');
   });
 
+  it.each(['a\nb', 'two words', 'smart\u201cquote\u201d', 'euro\u20ac', 'nul\u0000'])('rejects the token %j', (token) => {
+    expect(() => loadConfig({ ...base, API_TOKEN: token })).toThrow(/plain text/);
+  });
+
   it('rejects bad auth settings', () => {
-    expect(() => loadConfig({ ...base, API_TOKEN: 'a\nb' })).toThrow(/single line/);
     expect(() => loadConfig({ ...base, API_AUTH_HEADER: 'X Api: Key' })).toThrow(/header name/);
     expect(() => loadConfig({ ...base, API_AUTH_SCHEME: 'Bearer token' })).toThrow(/one word/);
+  });
+
+  it.each([
+    { API_AUTH_SCHEME: 'Bearer sk-live-123456' },
+    { API_AUTH_HEADER: 'Authorization: Bearer sk-live-123456' },
+    { API_BASE_URL: 'api.example.com?key=sk-live-123456' },
+    { API_TIMEOUT_MS: 'sk-live-123456' },
+  ])('never repeats a setting value in its error: %j', (bad) => {
+    let message = '';
+    try {
+      loadConfig({ ...base, ...bad });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).not.toBe('');
+    expect(message).not.toContain('sk-live-123456');
   });
 
   it('checks numeric limits', () => {

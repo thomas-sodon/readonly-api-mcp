@@ -2,6 +2,7 @@ import * as z from 'zod/v4';
 import type { ApiClient } from '../api-client.js';
 import { ApiError } from '../api-client.js';
 import type { Logger } from '../log.js';
+import { CURSOR_MAX } from './schemas.js';
 
 export interface ToolDeps {
   api: ApiClient;
@@ -23,8 +24,78 @@ export function idSchema(what: string) {
     .regex(/^[A-Za-z0-9_-]{1,64}$/, `${what} uses only letters, digits, - and _ (at most 64 characters)`);
 }
 
-export const limitSchema = z.number().int().min(1).max(25).default(10).describe('How many to return, 1 to 25. Default 10.');
-export const cursorSchema = z.string().min(1).max(200).optional().describe('next_cursor from the previous call, to get the next page.');
+export const MAX_LIMIT = 25;
+export const limitSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(MAX_LIMIT)
+  .default(10)
+  .describe(`How many to return, 1 to ${MAX_LIMIT}. Default 10.`);
+export const cursorSchema = z
+  .string()
+  .min(1)
+  .max(CURSOR_MAX)
+  .optional()
+  .describe('next_cursor from the previous call, to get the next page.');
+export const truncatedSchema = z
+  .boolean()
+  .describe(
+    'True if the API sent more rows than asked for. The extra rows were left out and there is no next page, so narrow the filters to see them.',
+  );
+
+/** Longest string passed on from the API, after invisible characters are removed. */
+export const TEXT_MAX = 256;
+
+// Control and format characters (zero-width, bidirectional overrides, Unicode tag
+// characters) can hide text from a person reading the result. Newlines and tabs stay.
+const INVISIBLE = /(?![\n\t])[\p{Cc}\p{Cf}]/gu;
+
+/** Removes invisible characters and cuts the text to `max` characters, ending with "…" if cut. */
+export function cleanText(text: string, max = TEXT_MAX): { text: string; cut: boolean } {
+  const chars = Array.from(text.replace(INVISIBLE, ''));
+  if (chars.length <= max) return { text: chars.join(''), cut: false };
+  return { text: `${chars.slice(0, max).join('')}…`, cut: true };
+}
+
+/**
+ * Applies cleanText to every string in a record from the API. Names, subjects
+ * and other fields people type can be long or carry hidden characters.
+ */
+export function clean<T>(value: T): T {
+  if (typeof value === 'string') return cleanText(value).text as T;
+  if (Array.isArray(value)) return value.map((item) => clean(item)) as T;
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clean(item)])) as T;
+  }
+  return value;
+}
+
+export const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Keeps only rows that match the filters the model asked for. An API that
+ * ignores a filter (for example because the parameter has another name)
+ * would otherwise hand back other people's records as if they matched.
+ */
+export function keepMatching<T>(rows: T[], matches: (row: T) => boolean, log: Logger, tool: string): T[] {
+  const kept = rows.filter(matches);
+  if (kept.length < rows.length) {
+    log(`${tool}: dropped ${rows.length - kept.length} rows that did not match the filters. Check the API's filter parameter names.`);
+  }
+  return kept;
+}
+
+/**
+ * Some APIs ignore the page size they are sent. Rather than skip rows by
+ * cutting the page and passing the API's cursor on, return what was asked
+ * for, no cursor, and truncated: true.
+ */
+export function takePage<T>(rows: T[], limit: number, nextCursor: string | null, log: Logger, tool: string) {
+  if (rows.length <= limit) return { rows, next_cursor: nextCursor, truncated: false };
+  log(`${tool}: the API returned ${rows.length} rows for limit ${limit}. Returned ${limit} and no cursor.`);
+  return { rows: rows.slice(0, limit), next_cursor: null, truncated: true };
+}
 
 export function ok<T extends Record<string, unknown>>(data: T) {
   return {
@@ -56,4 +127,10 @@ export function toolError(err: unknown, log: Logger, notFound?: string) {
   }
   log(`Unexpected error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
   return fail('Unexpected error in the MCP server. The person running it can see the details in its log.');
+}
+
+/** The API answered a lookup by id with a different record. Pass nothing on. */
+export function wrongRecord(log: Logger, tool: string) {
+  log(`${tool}: the API returned a record with a different id than the one asked for.`);
+  return fail('The API returned a different record than the one asked for, so nothing was passed on.');
 }

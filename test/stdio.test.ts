@@ -9,26 +9,31 @@ import { startMockApi, type MockApi } from '../src/mock/api.js';
 const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const baseEnv = { PATH: process.env.PATH ?? '' };
 
-describe.skipIf(!existsSync(entry))('built server over stdio (run npm run build first)', () => {
+describe('the built server over stdio, as a host runs it', () => {
   let mock: MockApi;
 
   beforeAll(async () => {
-    mock = await startMockApi();
+    // npm test builds first. Fail rather than skip, so a broken build can't pass CI.
+    expect(existsSync(entry), `${entry} is missing: run npm run build`).toBe(true);
+    mock = await startMockApi({ token: 'stdio-token-321' });
   });
   afterAll(async () => {
-    await mock.close();
+    await mock?.close();
   });
 
-  it('answers a tool call as a host would run it', async () => {
+  it('answers a tool call and keeps its log on standard error', async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [entry],
+      env: { ...baseEnv, API_BASE_URL: mock.url, API_TOKEN: mock.token },
+      stderr: 'pipe',
+    });
+    let stderr = '';
+    transport.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
     const client = new Client({ name: 'stdio-test', version: '1.0.0' });
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: [entry],
-        env: { ...baseEnv, API_BASE_URL: mock.url, API_TOKEN: mock.token },
-        stderr: 'pipe',
-      }),
-    );
+    await client.connect(transport);
     try {
       const { tools } = await client.listTools();
       expect(tools).toHaveLength(4);
@@ -38,6 +43,11 @@ describe.skipIf(!existsSync(entry))('built server over stdio (run npm run build 
     } finally {
       await client.close();
     }
+    // These lines reach stderr only if the logger writes there; on stdout they would be
+    // dropped by the client as non-JSON and this test would fail.
+    expect(stderr).toContain('running on stdio');
+    expect(stderr).toMatch(/GET \/api\/v1\/orders\/ord_1001 -> 200 in \d+ ms/);
+    expect(stderr).not.toContain(mock.token);
   });
 
   it('exits with a clear message when API_BASE_URL is missing', () => {
@@ -45,5 +55,17 @@ describe.skipIf(!existsSync(entry))('built server over stdio (run npm run build 
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('API_BASE_URL is required');
     expect(run.stdout).toBe('');
+  });
+
+  it('never prints the token when a setting is wrong', () => {
+    const run = spawnSync(process.execPath, [entry], {
+      env: { ...baseEnv, API_BASE_URL: 'https://api.example.com', API_TOKEN: 'tok-abcdef', API_AUTH_SCHEME: 'Bearer tok-abcdef' },
+      input: '',
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('API_AUTH_SCHEME');
+    expect(run.stderr).not.toContain('tok-abcdef');
   });
 });

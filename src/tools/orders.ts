@@ -1,7 +1,21 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
-import { ORDER_STATUSES, OrderDetail, OrderPage, OrderSummary } from './schemas.js';
-import { READ_ONLY, cursorSchema, idSchema, limitSchema, ok, toolError, type ToolDeps } from './shared.js';
+import { NextCursor, ORDER_STATUSES, OrderDetail, OrderPage, OrderSummary } from './schemas.js';
+import {
+  READ_ONLY,
+  clean,
+  cursorSchema,
+  idSchema,
+  keepMatching,
+  limitSchema,
+  ok,
+  sameText,
+  takePage,
+  toolError,
+  truncatedSchema,
+  wrongRecord,
+  type ToolDeps,
+} from './shared.js';
 
 export function registerOrderTools(server: McpServer, { api, log }: ToolDeps): void {
   server.registerTool(
@@ -10,7 +24,8 @@ export function registerOrderTools(server: McpServer, { api, log }: ToolDeps): v
       title: 'Search orders',
       description:
         'Find orders by customer email, status or date, newest first. Returns summaries; ' +
-        'call get_order for the items and shipping of one order.',
+        'call get_order for the items and shipping of one order. ' +
+        'If next_cursor is set, pass it back as cursor for the next page.',
       inputSchema: z.object({
         customer_email: z.email().max(254).optional().describe('Only orders placed with this email address.'),
         status: z.enum(ORDER_STATUSES).optional().describe('Only orders in this status.'),
@@ -20,16 +35,24 @@ export function registerOrderTools(server: McpServer, { api, log }: ToolDeps): v
       }),
       outputSchema: z.object({
         orders: z.array(OrderSummary),
-        next_cursor: z.string().nullable(),
+        next_cursor: NextCursor,
+        truncated: truncatedSchema,
       }),
       annotations: READ_ONLY,
     },
-    async ({ customer_email, status, placed_after, limit, cursor }) => {
+    async ({ customer_email, status, placed_after, limit, cursor }, ctx) => {
       try {
         const page = OrderPage.parse(
-          await api.getJson(['orders'], { customer_email, status, placed_after, limit, cursor }),
+          await api.getJson(['orders'], { customer_email, status, placed_after, limit, cursor }, ctx.mcpReq.signal),
         );
-        return ok({ orders: page.data.slice(0, limit), next_cursor: page.next_cursor });
+        const matching = keepMatching(
+          page.data,
+          (o) => (!customer_email || sameText(o.customer_email, customer_email)) && (!status || o.status === status),
+          log,
+          'search_orders',
+        );
+        const { rows, next_cursor, truncated } = takePage(matching, limit, page.next_cursor, log, 'search_orders');
+        return ok({ orders: rows.map(clean), next_cursor, truncated });
       } catch (err) {
         return toolError(err, log);
       }
@@ -49,10 +72,11 @@ export function registerOrderTools(server: McpServer, { api, log }: ToolDeps): v
       outputSchema: z.object({ order: OrderDetail }),
       annotations: READ_ONLY,
     },
-    async ({ order_id }) => {
+    async ({ order_id }, ctx) => {
       try {
-        const order = OrderDetail.parse(await api.getJson(['orders', order_id]));
-        return ok({ order });
+        const order = OrderDetail.parse(await api.getJson(['orders', order_id], {}, ctx.mcpReq.signal));
+        if (order.id !== order_id) return wrongRecord(log, 'get_order');
+        return ok({ order: clean(order) });
       } catch (err) {
         return toolError(
           err,

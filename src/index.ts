@@ -2,7 +2,7 @@
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { createApiClient } from './api-client.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
-import { createLogger } from './log.js';
+import { createLogger, redact } from './log.js';
 import { createServer } from './server.js';
 import { NAME, VERSION } from './version.js';
 
@@ -11,7 +11,8 @@ try {
   config = loadConfig(process.env);
 } catch (err) {
   if (err instanceof ConfigError) {
-    process.stderr.write(`${NAME}: ${err.message}\n`);
+    // Messages never quote setting values, and the token is redacted in case one is quoted anyway.
+    process.stderr.write(`${NAME}: ${redact(err.message, [process.env.API_TOKEN?.trim()])}\n`);
     process.exit(1);
   }
   throw err;

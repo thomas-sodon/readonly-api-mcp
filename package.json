@@ -7,7 +7,7 @@
   "license": "MIT",
   "author": "Thomas Sodon",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "bin": {
     "readonly-api-mcp": "dist/index.js"

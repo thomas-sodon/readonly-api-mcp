@@ -8,6 +8,10 @@
  */
 import * as z from 'zod/v4';
 
+/** Opaque page tokens from the API. The same limit applies when the model sends one back. */
+export const CURSOR_MAX = 2048;
+export const NextCursor = z.string().max(CURSOR_MAX).nullable();
+
 export const ORDER_STATUSES = ['pending', 'paid', 'shipped', 'delivered', 'cancelled', 'refunded'] as const;
 export const TICKET_STATUSES = ['open', 'pending', 'closed'] as const;
 
@@ -46,7 +50,7 @@ export const OrderDetail = OrderSummary.extend({
 
 export const OrderPage = z.object({
   data: z.array(OrderSummary),
-  next_cursor: z.string().nullable(),
+  next_cursor: NextCursor,
 });
 
 export const Customer = z.object({
@@ -85,7 +89,7 @@ export const UpstreamTicket = TicketBase.extend({
 
 export const TicketPage = z.object({
   data: z.array(UpstreamTicket),
-  next_cursor: z.string().nullable(),
+  next_cursor: NextCursor,
 });
 
 /** A ticket as the model sees it: the last message shortened to an excerpt. */

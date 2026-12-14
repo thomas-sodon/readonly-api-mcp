@@ -36,7 +36,7 @@ function intFromEnv(
   const raw = env[name]?.trim();
   if (!raw) return fallback;
   if (!/^\d+$/.test(raw)) {
-    throw new ConfigError(`${name} must be a whole number, got "${raw}".`);
+    throw new ConfigError(`${name} must be a whole number.`);
   }
   const value = Number(raw);
   if (value < min || value > max) {
@@ -55,7 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   try {
     baseUrl = new URL(rawUrl);
   } catch {
-    throw new ConfigError(`API_BASE_URL is not a valid URL: "${rawUrl}".`);
+    throw new ConfigError('API_BASE_URL is not a valid URL. It should look like https://api.example.com/v1');
   }
   if (baseUrl.protocol !== 'https:' && baseUrl.protocol !== 'http:') {
     throw new ConfigError('API_BASE_URL must start with https:// (or http:// for a local API).');
@@ -75,19 +75,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   const token = env.API_TOKEN?.trim() || undefined;
-  if (token && /[\r\n]/.test(token)) {
-    throw new ConfigError('API_TOKEN must be a single line.');
+  if (token && !/^[\x21-\x7e]+$/.test(token)) {
+    throw new ConfigError(
+      'API_TOKEN contains spaces, line breaks or characters that cannot be sent in an HTTP header (such as curly quotes). Paste it again as plain text.',
+    );
   }
 
   const authHeader = env.API_AUTH_HEADER?.trim() || 'Authorization';
   if (!HEADER_NAME.test(authHeader)) {
-    throw new ConfigError(`API_AUTH_HEADER is not a valid header name: "${authHeader}".`);
+    throw new ConfigError(
+      'API_AUTH_HEADER must be just a header name, such as X-Api-Key: letters, digits and dashes. Put the token itself in API_TOKEN.',
+    );
   }
 
   const rawScheme = env.API_AUTH_SCHEME;
   const authScheme = rawScheme === undefined ? 'Bearer' : rawScheme.trim();
   if (!SCHEME.test(authScheme)) {
-    throw new ConfigError(`API_AUTH_SCHEME must be one word, such as Bearer, or empty. Got "${authScheme}".`);
+    throw new ConfigError('API_AUTH_SCHEME must be one word, such as Bearer, or empty. Put the token itself in API_TOKEN.');
   }
 
   return {
